@@ -36,4 +36,5 @@ file_permissions=(
   ["/usr/local/bin/install-to-disk"]="0:0:755"
   ["/usr/local/bin/live-session-setup"]="0:0:755"
   ["/usr/local/bin/mba62-epb"]="0:0:755"
+  ["/usr/local/bin/mba62-codex-login"]="0:0:755"
 )

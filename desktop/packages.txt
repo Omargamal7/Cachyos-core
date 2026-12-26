@@ -67,6 +67,10 @@ sway
 [terminal]
 terminator
 
+[codex]
+extra/openai-codex
+git
+
 [extras]
 # Bound to Print in the Openbox key bindings.
 xfce4-screenshooter

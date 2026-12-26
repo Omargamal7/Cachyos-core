@@ -12,8 +12,8 @@ Wayland (tiling). `docs/PERFORMANCE.md` has the survey and, more importantly,
 
 Nothing here tries to be a general-purpose distribution. The kernel config is
 an allowlist of the hardware in this laptop, and the desktop is Openbox +
-xfce4-panel + Terminator + Nemo + Chrome, with the glue those five need and
-nothing more.
+xfce4-panel + Terminator + Nemo + Chrome. Codex CLI runs on demand in
+the terminal.
 
 | | stock CachyOS 6.18 LTS | this config |
 |---|---|---|
@@ -80,6 +80,27 @@ sudo hardware/mba62/install.sh
 
 Both installers take `--dry-run`, which prints every command they would run
 and changes nothing. Use it first.
+
+### Codex CLI
+
+New images built from this branch include [Codex CLI](https://archlinux.org/packages/extra/x86_64/openai-codex/)
+in the live session and the offline installation. The September 19 ISO above
+predates this change. On an older installation, add Codex and Git during a
+full system update with `sudo pacman -Syu --needed extra/openai-codex git`.
+Future updates come through `sudo pacman -Syu`.
+
+After booting the installed system, open Terminator with Command+Return.
+Run `codex --version` to check the local installation. When online, run
+`mba62-codex-login` as your regular user and sign in with ChatGPT. The helper
+keeps an existing login. To finish sign-in on a phone, use
+`mba62-codex-login --device-auth` if your account allows device codes.
+Then run `codex` in your project directory.
+
+Sign-in is optional and never runs at boot or during installation. Only
+Codex handles credentials. On an existing system, run the same helper
+directly from the checkout as `./scripts/mba62-codex-login`. The desktop
+installer includes Codex in all three sessions unless you pass
+`--without=codex`.
 
 ## What you should know before building
 

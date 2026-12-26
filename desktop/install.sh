@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the debloated desktop: Openbox + xfce4-panel + Terminator + Nemo
-# + Chrome, and nothing else -- or the same set of applications under sway.
+# + Chrome and Codex CLI, also available under labwc or sway.
 #
 #   sudo desktop/install.sh [options]
 #
