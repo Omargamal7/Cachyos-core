@@ -1,0 +1,75 @@
+name: Diagnose original ISO boot (read-only)
+on:
+  push:
+    branches: [dot/iso-boot-diagnostic]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mba62-iso
+          path: original
+          run-id: '51967853931'
+          github-token: ${{ github.token }}
+      - name: Install inspection and virtual boot tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libarchive-tools squashfs-tools initramfs-tools-core zstd cpio qemu-system-x86 ovmf acl dosfstools mtools
+      - name: Inspect ISO, kernel and actual mount hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso=$(realpath original/*.iso)
+          echo "2fd0a2579c11d591b332338c2bfc5fa2d286b8392ebe0890e42406db1b765419  $iso" | sha256sum -c -
+          bsdtar -tf "$iso" | grep -E 'grub/(grub|loopback).cfg|EFI/BOOT/BOOTx64.EFI'
+          bsdtar -xOf "$iso" boot/grub/grub.cfg | tee grub.cfg
+          bsdtar -xOf "$iso" arch/boot/x86_64/vmlinuz-linux-cachyos-bore-mba62 > kernel
+          bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62.img > init.img
+          bsdtar -xOf "$iso" arch/x86_64/airootfs.sfs > root.sfs
+          lsinitramfs init.img > init.list
+          grep -E '/hooks/|^hooks/|/(ntfs3|vfat|exfat|isofs|overlay|squashfs|loop)\.ko' init.list || true
+          unsquashfs -cat root.sfs usr/lib/modules/6.18.42-1-cachyos-bore-mba62/build/.config > cfg
+          grep -E '^CONFIG_(SERIAL_8250|SERIAL_8250_CONSOLE|NTFS3_FS|EXFAT_FS|VFAT_FS|USB_STORAGE|USB_UAS|EFI_STUB|FB_EFI|SYSFB_SIMPLEFB|DRM_SIMPLEDRM|DRM_I915|SCHED_BORE)=|^# CONFIG_(SERIAL_8250|SERIAL_8250_CONSOLE|NTFS3_FS|EXFAT_FS|VFAT_FS|USB_STORAGE|USB_UAS|FB_EFI|SYSFB_SIMPLEFB|DRM_SIMPLEDRM) is not set' cfg || true
+          unsquashfs -cat root.sfs etc/mkinitcpio.conf.d/archiso.conf || true
+          rm root.sfs
+      - name: Boot diagnostic kernel and original initramfs with raw USB and ISO-file USB
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso=$(realpath original/*.iso)
+          uuid=$(sed -n 's/.*archisosearchuuid=\([^ ]*\).*/\1/p' grub.cfg | head -1)
+          test -n "$uuid"
+          truncate -s 1600M stick.img
+          mkfs.fat -F 32 -i 21CAB062 -n E2B_TEST stick.img
+          mmd -i stick.img ::/_ISO ::/_ISO/LINUX
+          mcopy -i stick.img "$iso" ::/_ISO/LINUX/cachyos.iso
+          args=(-accel tcg -cpu max)
+          if [[ -e /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; args=(-accel kvm -cpu host); fi
+          # Direct kernel boot deliberately isolates the initramfs/media mount path,
+          # not the GRUB EFI handoff. No installation disk or network.
+          for mode in raw loop; do
+            if [[ $mode == raw ]]; then disk="$iso"; rootargs="archisosearchuuid=$uuid"
+            else disk=$(realpath stick.img); rootargs="img_dev=UUID=21CA-B062 img_loop=/_ISO/LINUX/cachyos.iso"; fi
+            echo "=== $mode: $rootargs ==="
+            timeout 100s qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor none -serial "file:$mode.log" -nic none \
+              -kernel kernel -initrd init.img -append "archisobasedir=arch $rootargs cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200" \
+              -device qemu-xhci -drive if=none,id=stick,format=raw,file="$disk",readonly=on -device usb-storage,drive=stick,removable=on || true
+            echo "=== $mode log ==="
+            tail -120 "$mode.log" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-iso-boot-diagnostic
+          path: |
+            *.log
+            init.list
+            grub.cfg
+            cfg
+          retention-days: 3
