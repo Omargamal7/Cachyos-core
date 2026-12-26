@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [raw-uefi, ntfs-uefi, direct-kernel]
+        mode: [direct-kernel, direct-ntfs]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,16 +82,28 @@ jobs:
         run: |
           set -euo pipefail
           iso=$(realpath candidate/*.iso)
-          if [[ $MODE == direct-kernel ]]; then
+          if [[ $MODE == direct-* ]]; then
             uuid=$(sed -n 's/.*archisosearchuuid=\([^ ]*\).*/\1/p' evidence/grub.cfg | head -1)
-            args=(-accel tcg -cpu Haswell,hypervisor=off)
+            if [[ -e /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm || true; fi
+            args=(-cpu Haswell,hypervisor=off)
+            disk="$iso"
+            bootargs="archisosearchuuid=$uuid"
+            if [[ $MODE == direct-ntfs ]]; then
+              truncate -s 1600M payload.ntfs
+              mkfs.ntfs -F -Q -L E2B_TEST payload.ntfs
+              ntfscp -f payload.ntfs "$iso" /cachyos-core.iso
+              ntfsls -f payload.ntfs
+              fsuuid=$(blkid -p -s UUID -o value payload.ntfs)
+              bootargs="img_dev=UUID=$fsuuid img_loop=/cachyos-core.iso"
+              disk=$(realpath payload.ntfs)
+            fi
             # Direct Linux boot isolates kernel/initramfs from EFI and GRUB.
-            qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor unix:direct.sock,server=on,wait=off -serial file:evidence/direct.log -nic none -smbios type=1,product=MBA62-ISO-BOOT-SMOKE \
-              -kernel kernel.bin -initrd init.img -append "archisobasedir=arch archisosearchuuid=$uuid cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target earlyprintk=serial,ttyS0,115200,keep earlycon=uart8250,io,0x3f8,115200 loglevel=8" \
-              -device qemu-xhci -drive if=none,id=stick,format=raw,file="$iso",readonly=on -device usb-storage,drive=stick,removable=on >evidence/direct.stderr 2>&1 &
+            qemu-system-x86_64 -machine q35,accel=kvm:tcg "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor unix:direct.sock,server=on,wait=off -serial file:evidence/direct.log -nic none -smbios type=1,product=MBA62-ISO-BOOT-SMOKE \
+              -kernel kernel.bin -initrd init.img -append "archisobasedir=arch $bootargs cow_spacesize=4G copytoram=n systemd.firstboot=no zswap.enabled=0 nomodeset systemd.unit=multi-user.target earlyprintk=serial,ttyS0,115200,keep audit=0 loglevel=7" \
+              -device qemu-xhci -drive if=none,id=stick,format=raw,file="$disk",readonly=on -device usb-storage,drive=stick,removable=on >evidence/direct.stderr 2>&1 &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true' EXIT
-            for i in 1 2 3 4 5 6; do
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
               sleep 15
               kill -0 "$pid" || break
               python3 observe.py direct.sock "$(realpath -m evidence/direct-$i.ppm)" >"evidence/direct-$i.txt"
