@@ -39,7 +39,7 @@ jobs:
           mkdir -p evidence
           bsdtar -xOf "$iso" boot/grub/grub.cfg > evidence/grub.cfg
           bsdtar -xOf "$iso" boot/grub/loopback.cfg > evidence/loopback.cfg
-          bsdtar -xOf "$iso" arch/boot/x86_64/vmlinuz-linux-cachyos-bore-mba62 > kernel
+          bsdtar -xOf "$iso" arch/boot/x86_64/vmlinuz-linux-cachyos-bore-mba62 > kernel.bin
           bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62.img > init.img
           lsinitramfs init.img > evidence/init.list
           bsdtar -xOf "$iso" arch/x86_64/airootfs.sfs > root.sfs
@@ -60,7 +60,9 @@ jobs:
                       chunks=[]
                       try:
                           while True:
-                              chunks.append(s.recv(262144))
+                              chunk=s.recv(262144)
+                              if not chunk: break
+                              chunks.append(chunk)
                       except TimeoutError:
                           pass
                       return b"".join(chunks).decode(errors="replace")
@@ -82,10 +84,10 @@ jobs:
           iso=$(realpath candidate/*.iso)
           if [[ $MODE == direct-kernel ]]; then
             uuid=$(sed -n 's/.*archisosearchuuid=\([^ ]*\).*/\1/p' evidence/grub.cfg | head -1)
-            args=(-accel tcg -cpu max)
+            args=(-accel tcg -cpu Haswell,hypervisor=off)
             # Direct Linux boot isolates kernel/initramfs from EFI and GRUB.
             qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor unix:direct.sock,server=on,wait=off -serial file:evidence/direct.log -nic none -smbios type=1,product=MBA62-ISO-BOOT-SMOKE \
-              -kernel kernel -initrd init.img -append "archisobasedir=arch archisosearchuuid=$uuid cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target earlyprintk=serial,ttyS0,115200,keep earlycon=uart8250,io,0x3f8,115200 loglevel=8" \
+              -kernel kernel.bin -initrd init.img -append "archisobasedir=arch archisosearchuuid=$uuid cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target earlyprintk=serial,ttyS0,115200,keep earlycon=uart8250,io,0x3f8,115200 loglevel=8" \
               -device qemu-xhci -drive if=none,id=stick,format=raw,file="$iso",readonly=on -device usb-storage,drive=stick,removable=on >evidence/direct.stderr 2>&1 &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -107,7 +109,7 @@ jobs:
           import os
           p=Path("scripts/verify-iso-boot.sh")
           s=p.read_text()
-          s=s.replace("elapsed < 300","elapsed < 150")
+          s=s.replace("elapsed < 300","elapsed < 150").replace("-cpu Haswell", "-cpu Haswell,hypervisor=off")
           needle='        sleep 3\n        elapsed=$((elapsed+3))'
           assert needle in s
           s=s.replace(needle, '''        if (( elapsed % 15 == 0 )); then
