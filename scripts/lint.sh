@@ -61,7 +61,7 @@ fi
 
 section "executable bits"
 # An installer that is not executable fails at `sudo desktop/install.sh`.
-for f in desktop/install.sh hardware/mba62/install.sh iso/build.sh \
+for f in desktop/install.sh hardware/mba62/install.sh iso/build.sh scripts/mba62-codex-login \
          kernel/gen-config.sh kernel/verify-config.sh scripts/mba62-bench.sh; do
     [[ -e $f ]] || continue
     [[ -x $f ]] && ok "$f is executable" || bad "$f is not executable"
