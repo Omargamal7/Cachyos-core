@@ -89,12 +89,18 @@ predates this change. On an older installation, add Codex and Git during a
 full system update with `sudo pacman -Syu --needed extra/openai-codex git`.
 Future updates come through `sudo pacman -Syu`.
 
-After installing, open Terminator with Command+Return and run
-`codex --version` to check the local installation. In a project directory,
-run `codex` as your regular user and choose **Sign in with ChatGPT**.
-Online use needs a connection. The image includes no account credentials.
-The desktop installer also includes Codex by default for all three sessions.
-Pass `--without=codex` to skip that group on an existing system.
+After booting the installed system, open Terminator with Command+Return.
+Run `codex --version` to check the local installation. When online, run
+`mba62-codex-login` as your regular user and sign in with ChatGPT. The helper
+keeps an existing login. To finish sign-in on a phone, use
+`mba62-codex-login --device-auth` if your account allows device codes.
+Then run `codex` in your project directory.
+
+Sign-in is optional and never runs at boot or during installation. Only
+Codex handles credentials. On an existing system, run the same helper
+directly from the checkout as `./scripts/mba62-codex-login`. The desktop
+installer includes Codex in all three sessions unless you pass
+`--without=codex`.
 
 ## What you should know before building
 

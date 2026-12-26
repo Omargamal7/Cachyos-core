@@ -142,6 +142,7 @@ trap 'rm -rf "$work" "$profile" "$pkglist"' EXIT
 
 cp -r "$here/." "$profile/"
 cp "$pkglist" "$profile/packages.x86_64"
+install -Dm755 "$root/scripts/mba62-codex-login" "$profile/airootfs/usr/local/bin/mba62-codex-login"
 
 # The desktop configuration is the same one desktop/install.sh lays down; the
 # ISO bakes it into /etc/skel so the live user and every account created by
@@ -227,6 +228,13 @@ check_iso "GRUB config"              "^boot/grub/grub\\.cfg$"
 check_iso "EFI fallback loader"      "^EFI/BOOT/BOOTx64\\.EFI$"
 
 check "kernel modules"            "/usr/lib/modules/*-cachyos-bore-mba62/kernel"
+# The prebuilt headers carry the actual config used to compile the kernel.
+if grep -qsx 'CONFIG_SCHED_BORE=y' "$airootfs"/usr/lib/modules/*-cachyos-bore-mba62/build/.config; then
+    echo "   ok    BORE scheduler enabled in the packaged kernel"
+else
+    echo "   MISS  CONFIG_SCHED_BORE=y in the packaged kernel" >&2
+    fail=$((fail+1))
+fi
 check "BCM4360 Wi-Fi module"      "/usr/lib/modules/*-cachyos-bore-mba62/updates/dkms/wl.ko*"
 check "Cirrus audio codec"        "/usr/lib/modules/*-cachyos-bore-mba62/kernel/sound/hda/codecs/cirrus/snd-hda-codec-cs420x.ko*"
 check "Calamares binary"          "/usr/bin/calamares"
@@ -237,6 +245,7 @@ check "installer launcher"        "/usr/local/bin/install-to-disk"
 check "Openbox"                   "/usr/bin/openbox"
 check "xfce4-panel"               "/usr/bin/xfce4-panel"
 check "Terminator"                "/usr/bin/terminator"
+check "Codex login helper"        "/usr/local/bin/mba62-codex-login"
 # Check the launcher and shared libraries inside the target, offline.
 if codex_version=$(chroot --userspec=65534:65534 "$airootfs" /usr/bin/env -i \
         PATH=/usr/bin HOME=/tmp /usr/bin/codex --version) && [[ $codex_version == "codex-cli "* ]]; then

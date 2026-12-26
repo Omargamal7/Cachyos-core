@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run from a terminal after installation. Never supply a token to this script.
+set -euo pipefail
+umask 077
+
+usage() { echo 'Usage: mba62-codex-login [--device-auth]'; }
+case "$#:${1-}" in
+    0:|1:--device-auth) ;;
+    1:-h|1:--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if (( EUID == 0 )); then
+    echo "Run this as your desktop user without sudo." >&2
+    exit 1
+fi
+if ! command -v codex >/dev/null; then
+    echo "Install the openai-codex package first." >&2
+    exit 1
+fi
+if codex login status >/dev/null 2>&1; then
+    echo "Codex reports an existing login for this user."
+    exit 0
+fi
+if [[ ! -t 0 || ! -t 1 || ! -t 2 ]]; then
+    echo "Open a terminal to sign in interactively." >&2
+    exit 1
+fi
+
+codex login "$@"
+if ! codex login status >/dev/null 2>&1; then
+    echo "Codex could not confirm the login. Try again from your desktop." >&2
+    exit 1
+fi
+echo "Signed in. Run codex in your project directory."
