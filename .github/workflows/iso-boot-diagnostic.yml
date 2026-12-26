@@ -1,4 +1,4 @@
-name: Diagnose original ISO boot (read-only)
+name: Diagnose candidate ISO boot paths independently
 on:
   push:
     branches: [dot/iso-boot-diagnostic]
@@ -8,68 +8,130 @@ permissions:
   contents: read
 jobs:
   diagnose:
+    name: Diagnose ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [raw-uefi, ntfs-uefi, direct-kernel]
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ae0c29bffcc835326cceea2700865905a129c1d0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: mba62-iso
-          path: original
-          run-id: '51967853931'
+          path: candidate
+          run-id: '51994254815'
           github-token: ${{ github.token }}
-      - name: Install inspection and virtual boot tools
+      - name: Install inspection and boot tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libarchive-tools squashfs-tools initramfs-tools-core zstd cpio qemu-system-x86 ovmf acl dosfstools mtools
-      - name: Inspect ISO, kernel and actual mount hooks
+          sudo apt-get install -y -qq --no-install-recommends libarchive-tools squashfs-tools initramfs-tools-core zstd cpio qemu-system-x86 ovmf acl dosfstools mtools ntfs-3g gdisk grub-efi-amd64-bin grub-common tesseract-ocr tesseract-ocr-eng
+      - name: Verify same ISO and record actual kernel configuration
         shell: bash
         run: |
           set -euo pipefail
-          iso=$(realpath original/*.iso)
-          echo "2fd0a2579c11d591b332338c2bfc5fa2d286b8392ebe0890e42406db1b765419  $iso" | sha256sum -c -
-          bsdtar -tf "$iso" | grep -E 'grub/(grub|loopback).cfg|EFI/BOOT/BOOTx64.EFI'
-          bsdtar -xOf "$iso" boot/grub/grub.cfg | tee grub.cfg
+          iso=$(realpath candidate/*.iso)
+          echo "24ea56271a5f6e9d709109997457eefcc1ee835e0aa57d1a9078e4695c9bbe1a  $iso" | sha256sum -c -
+          mkdir -p evidence
+          bsdtar -xOf "$iso" boot/grub/grub.cfg > evidence/grub.cfg
+          bsdtar -xOf "$iso" boot/grub/loopback.cfg > evidence/loopback.cfg
           bsdtar -xOf "$iso" arch/boot/x86_64/vmlinuz-linux-cachyos-bore-mba62 > kernel
           bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62.img > init.img
+          lsinitramfs init.img > evidence/init.list
           bsdtar -xOf "$iso" arch/x86_64/airootfs.sfs > root.sfs
-          lsinitramfs init.img > init.list
-          grep -E '/hooks/|^hooks/|/(ntfs3|vfat|exfat|isofs|overlay|squashfs|loop)\.ko' init.list || true
-          unsquashfs -cat root.sfs usr/lib/modules/6.18.42-1-cachyos-bore-mba62/build/.config > cfg
-          grep -E '^CONFIG_(SERIAL_8250|SERIAL_8250_CONSOLE|NTFS3_FS|EXFAT_FS|VFAT_FS|USB_STORAGE|USB_UAS|EFI_STUB|FB_EFI|SYSFB_SIMPLEFB|DRM_SIMPLEDRM|DRM_I915|SCHED_BORE)=|^# CONFIG_(SERIAL_8250|SERIAL_8250_CONSOLE|NTFS3_FS|EXFAT_FS|VFAT_FS|USB_STORAGE|USB_UAS|FB_EFI|SYSFB_SIMPLEFB|DRM_SIMPLEDRM) is not set' cfg || true
-          unsquashfs -cat root.sfs etc/mkinitcpio.conf.d/archiso.conf || true
+          unsquashfs -cat root.sfs usr/lib/modules/6.18.42-1-cachyos-bore-mba62/build/.config > evidence/cfg
+          grep -E '^(# )?CONFIG_(SERIAL_8250|SERIAL_8250_CONSOLE|SERIAL_EARLYCON|EARLY_PRINTK|DMI|DMIID|FUSE_FS|DRM_SIMPLEDRM|SYSFB_SIMPLEFB|FB_EFI|FB_VESA|VT_CONSOLE|FRAMEBUFFER_CONSOLE|VGA_CONSOLE|USB_XHCI_HCD|USB_XHCI_PCI|USB_STORAGE|NTFS3_FS|SQUASHFS|OVERLAY_FS)(=| is not set)' evidence/cfg
+          unsquashfs -cat root.sfs usr/local/bin/live-session-setup
           rm root.sfs
-      - name: Boot diagnostic kernel and original initramfs with raw USB and ISO-file USB
+          cat > observe.py <<'PY'
+          import socket,sys,time,subprocess,pathlib
+          sock,screen=sys.argv[1:]
+          try:
+              with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+                  s.settimeout(.4)
+                  s.connect(sock)
+                  def cmd(command):
+                      s.sendall((command+"\n").encode())
+                      time.sleep(.1)
+                      chunks=[]
+                      try:
+                          while True:
+                              chunks.append(s.recv(262144))
+                      except TimeoutError:
+                          pass
+                      return b"".join(chunks).decode(errors="replace")
+                  print(cmd("info status"))
+                  print(cmd("info registers"))
+                  print(cmd("screendump "+screen))
+              if pathlib.Path(screen).is_file():
+                  out=subprocess.run(["tesseract",screen,"stdout"],capture_output=True,text=True,timeout=8)
+                  print("OCR:",out.stdout)
+          except Exception as e:
+              print("monitor:",e)
+          PY
+      - name: Independently diagnose UEFI raw / NTFS boot or direct kernel
         shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
-          iso=$(realpath original/*.iso)
-          uuid=$(sed -n 's/.*archisosearchuuid=\([^ ]*\).*/\1/p' grub.cfg | head -1)
-          test -n "$uuid"
-          truncate -s 1600M stick.img
-          mkfs.fat -F 32 -i 21CAB062 -n E2B_TEST stick.img
-          mmd -i stick.img ::/_ISO ::/_ISO/LINUX
-          mcopy -i stick.img "$iso" ::/_ISO/LINUX/cachyos.iso
-          args=(-accel tcg -cpu max)
-          if [[ -e /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; args=(-accel kvm -cpu host); fi
-          # Direct kernel boot deliberately isolates the initramfs/media mount path,
-          # not the GRUB EFI handoff. No installation disk or network.
-          for mode in raw loop; do
-            if [[ $mode == raw ]]; then disk="$iso"; rootargs="archisosearchuuid=$uuid"
-            else disk=$(realpath stick.img); rootargs="img_dev=UUID=21CA-B062 img_loop=/_ISO/LINUX/cachyos.iso"; fi
-            echo "=== $mode: $rootargs ==="
-            timeout 100s qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor none -serial "file:$mode.log" -nic none \
-              -kernel kernel -initrd init.img -append "archisobasedir=arch $rootargs cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200" \
-              -device qemu-xhci -drive if=none,id=stick,format=raw,file="$disk",readonly=on -device usb-storage,drive=stick,removable=on || true
-            echo "=== $mode log ==="
-            tail -120 "$mode.log" || true
-          done
+          iso=$(realpath candidate/*.iso)
+          if [[ $MODE == direct-kernel ]]; then
+            uuid=$(sed -n 's/.*archisosearchuuid=\([^ ]*\).*/\1/p' evidence/grub.cfg | head -1)
+            args=(-accel tcg -cpu max)
+            # Direct Linux boot isolates kernel/initramfs from EFI and GRUB.
+            qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -monitor unix:direct.sock,server=on,wait=off -serial file:evidence/direct.log -nic none -smbios type=1,product=MBA62-ISO-BOOT-SMOKE \
+              -kernel kernel -initrd init.img -append "archisobasedir=arch archisosearchuuid=$uuid cow_spacesize=4G copytoram=n zswap.enabled=0 nomodeset systemd.unit=multi-user.target earlyprintk=serial,ttyS0,115200,keep earlycon=uart8250,io,0x3f8,115200 loglevel=8" \
+              -device qemu-xhci -drive if=none,id=stick,format=raw,file="$iso",readonly=on -device usb-storage,drive=stick,removable=on >evidence/direct.stderr 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in 1 2 3 4 5 6; do
+              sleep 15
+              kill -0 "$pid" || break
+              python3 observe.py direct.sock "$(realpath -m evidence/direct-$i.ppm)" >"evidence/direct-$i.txt"
+              tail -35 "evidence/direct-$i.txt"
+              tail -20 evidence/direct.log || true
+              grep -Fq 'MBA62_LIVE_READY:' evidence/direct.log && break
+            done
+            cat evidence/direct.log evidence/direct.stderr || true
+            grep -Fq 'MBA62_LIVE_READY:' evidence/direct.log
+          else
+            # Use the exact candidate's own UEFI runner, but do not short-circuit
+            # the other matrix lane, and keep screens and register snapshots.
+            python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path("scripts/verify-iso-boot.sh")
+          s=p.read_text()
+          s=s.replace("elapsed < 300","elapsed < 150")
+          needle='        sleep 3\n        elapsed=$((elapsed+3))'
+          assert needle in s
+          s=s.replace(needle, '''        if (( elapsed % 15 == 0 )); then
+              python3 observe.py "$work/$mode.sock" "$logs/$mode-$elapsed.ppm" >"$logs/$mode-$elapsed.txt" || true
+              tail -40 "$logs/$mode-$elapsed.txt"
+              tail -8 "$log" || true
+          fi
+          sleep 3
+          elapsed=$((elapsed+3))''')
+          pos=s.index("# These are two genuinely different")
+          prefix=s[:pos]
+          tail=s[pos:]
+          a=tail.index("run_boot raw-usb")
+          b=tail.index("run_boot ntfs-iso-file")
+          s=prefix+(tail[a:b] if os.environ["MODE"]=="raw-uefi" else tail[b:])
+          Path("diagnose-uefi.sh").write_text(s)
+          PY
+            bash diagnose-uefi.sh "$iso"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: original-iso-boot-diagnostic
+          name: diagnostic-${{ matrix.mode }}
           path: |
-            *.log
-            init.list
-            grub.cfg
-            cfg
-          retention-days: 3
+            evidence/
+            boot-evidence/
+          retention-days: 7
