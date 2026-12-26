@@ -39,7 +39,7 @@ done
 [[ $EUID -eq 0 ]] || { echo "run me as root" >&2; exit 1; }
 
 missing=()
-for tool in mkarchiso repo-add mksquashfs xorriso bsdtar; do
+for tool in mkarchiso repo-add mksquashfs xorriso bsdtar lsinitcpio; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 # git is only needed for the AUR builds, so it is a hard requirement unless
@@ -223,9 +223,40 @@ check_iso "kernel image on the ISO"  "^arch/boot/x86_64/vmlinuz-linux-cachyos-bo
 check_iso "live initramfs on the ISO" "^arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62\\.img$"
 check_iso "squashfs"                 "^arch/x86_64/airootfs\\.sfs$"
 check_iso "GRUB config"              "^boot/grub/grub\\.cfg$"
+check_iso "GRUB loopback config"     "^boot/grub/loopback\\.cfg$"
 # Apple's firmware generally only lists a loader from the Startup Manager when
 # it is at this path, so an ISO without it will not appear in the boot picker.
 check_iso "EFI fallback loader"      "^EFI/BOOT/BOOTx64\\.EFI$"
+
+# A file listing is not a boot test: verify the actual live initramfs contains
+# the loop mount hook and NTFS helper, and both boot configurations keep the
+# installer source mounted. The workflow additionally boots the finished ISO.
+init_listing=$(bsdtar -xOf "$iso_file" arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62.img > "$work/bootcheck.img" && lsinitcpio -l "$work/bootcheck.img")
+for path in hooks/archiso hooks/archiso_loop_mnt usr/bin/ntfs-3g usr/bin/mount.ntfs; do
+    if grep -qE "(^|[[:space:]/])$path([[:space:]]|$)" <<<"$init_listing"; then
+        printf '   ok    initramfs %s\n' "$path"
+    else
+        printf '   MISS  initramfs %s\n' "$path" >&2
+        fail=$((fail+1))
+    fi
+done
+for cfg in grub loopback; do
+    cfg_text=$(bsdtar -xOf "$iso_file" "boot/grub/$cfg.cfg")
+    if grep -q 'copytoram=n' <<<"$cfg_text" && ! grep -qE 'copytoram=(auto|y)' <<<"$cfg_text" &&
+       grep -q 'systemd.firstboot=no' <<<"$cfg_text"; then
+        printf '   ok    %s keeps installer medium mounted and firstboot noninteractive\n' "$cfg"
+    else
+        printf '   MISS  %s does not preserve installer media\n' "$cfg" >&2
+        fail=$((fail+1))
+    fi
+done
+
+if [[ $(readlink "$airootfs/etc/localtime") == /usr/share/zoneinfo/UTC && -r $airootfs/usr/share/zoneinfo/UTC ]]; then
+    echo "   ok    live session has UTC timezone before firstboot"
+else
+    echo "   MISS  live timezone configuration" >&2
+    fail=$((fail+1))
+fi
 
 check "kernel modules"            "/usr/lib/modules/*-cachyos-bore-mba62/kernel"
 # The prebuilt headers carry the actual config used to compile the kernel.

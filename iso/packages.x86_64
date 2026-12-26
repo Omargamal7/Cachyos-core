@@ -41,6 +41,8 @@ cachyos-calamares-qt6-grub
 ## live-session-only (harmless once installed)
 mkinitcpio-archiso
 squashfs-tools
+# Read-only ISO-on-NTFS support in the live initramfs (e.g. E2B/agFM).
+ntfs-3g
 
 ## network
 networkmanager

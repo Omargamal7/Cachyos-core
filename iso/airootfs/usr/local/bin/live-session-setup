@@ -11,3 +11,21 @@ fi
 
 # Dotfiles come from /etc/skel, which the ISO build fills from desktop/skel.
 install -d -o liveuser -g liveuser /home/liveuser
+
+# Calamares needs these exact paths after initramfs has handed off to systemd.
+# If the source disappeared (e.g. copytoram=auto), do not report a usable live
+# session. It is also a useful explicit readiness check in the journal.
+test -r /run/archiso/bootmnt/arch/x86_64/airootfs.sfs
+test -r /run/archiso/bootmnt/arch/boot/x86_64/vmlinuz-linux-cachyos-bore-mba62
+id liveuser >/dev/null
+marker='MBA62_LIVE_READY: liveuser created and offline installer media mounted'
+printf '%s\n' "$marker"
+
+# The prebuilt kernel has an emulated 8250 UART driver but no serial console.
+# In our isolated UEFI smoke guest only, emit the same readiness marker directly
+# to its UART so CI can distinguish booting userspace from a GRUB screen.
+# The designated synthetic SMBIOS product never applies to actual Mac hardware.
+if [[ -r /sys/class/dmi/id/product_name && -c /dev/ttyS0 ]] &&
+   [[ $(cat /sys/class/dmi/id/product_name) == MBA62-ISO-BOOT-SMOKE ]]; then
+    timeout 5s bash -c 'stty -F /dev/ttyS0 115200 raw -echo clocal; printf "%s\n" "$1" > /dev/ttyS0' _ "$marker" || true
+fi
