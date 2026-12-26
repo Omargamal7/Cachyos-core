@@ -82,6 +82,7 @@ xfconf
 
 ## terminal
 terminator
+extra/openai-codex
 
 ## files
 nemo

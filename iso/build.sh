@@ -237,6 +237,14 @@ check "installer launcher"        "/usr/local/bin/install-to-disk"
 check "Openbox"                   "/usr/bin/openbox"
 check "xfce4-panel"               "/usr/bin/xfce4-panel"
 check "Terminator"                "/usr/bin/terminator"
+# Check the launcher and shared libraries inside the target, offline.
+if codex_version=$(chroot --userspec=65534:65534 "$airootfs" /usr/bin/env -i \
+        PATH=/usr/bin HOME=/tmp /usr/bin/codex --version) && [[ $codex_version == "codex-cli "* ]]; then
+    printf '   ok    %s\n' "$codex_version"
+else
+    echo "   MISS  Codex CLI failed its offline version check" >&2
+    fail=$((fail+1))
+fi
 check "Nemo"                      "/usr/bin/nemo"
 check "desktop dotfiles in skel"  "/etc/skel/.config/openbox/autostart"
 check "hardware quirks"           "/etc/modprobe.d/10-mba62-input.conf"

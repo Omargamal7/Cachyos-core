@@ -139,6 +139,11 @@ absent = sorted({p for p in need.values() if p not in pkgs})
 print("  ok    every referenced binary has a package" if not absent
       else f"  FAIL  referenced but in no group: {absent}")
 rc |= bool(absent)
+
+iso = [line.split("#")[0].strip() for line in pathlib.Path("iso/packages.x86_64").read_text().splitlines()]
+if iso.count("extra/openai-codex") != 1 or "git" not in iso:
+    print("  FAIL  live image needs one Codex CLI package and Git")
+    rc = 1
 sys.exit(rc)
 PY
 [[ $? -eq 0 ]] || fails=$((fails + 1))
@@ -176,7 +181,11 @@ for d in openbox labwc sway; do
     list=$(resolve "$d")
     [[ -n $list ]] && ok "--desktop=$d resolves $(wc -w <<<"$list") packages" \
         || bad "--desktop=$d resolved nothing"
+    [[ " $list " == *" extra/openai-codex "* && " $list " == *" git "* ]] \
+        && ok "$d includes Codex CLI and Git" || bad "$d missing Codex CLI or Git"
 done
+[[ " $(resolve openbox --without=codex) " != *" extra/openai-codex "* ]] \
+    && ok "--without=codex skips Codex CLI" || bad "--without=codex was ignored"
 grep -qw labwc <<<"$(resolve labwc)" && ok "labwc session installs labwc" || bad "labwc missing from its own session"
 grep -qw sway  <<<"$(resolve labwc)" && bad "labwc session also installs sway" || ok "labwc session excludes sway"
 grep -qw xorg-server <<<"$(resolve sway)" && bad "sway session installs Xorg" || ok "sway session excludes Xorg"
