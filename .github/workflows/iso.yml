@@ -13,6 +13,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [dot/iso-boot-fix]
     tags:
       - 'iso-*'
 
@@ -112,6 +113,50 @@ jobs:
           path: out/*
           retention-days: 14
 
+  boot:
+    name: Boot finished ISO from raw USB and NTFS file
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mba62-iso
+          path: out
+      - name: Install isolated VM tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf acl grub-efi-amd64-bin grub-common dosfstools mtools ntfs-3g gdisk tesseract-ocr tesseract-ocr-eng
+      - name: Verify checksum and boot both UEFI media paths
+        shell: bash
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          bash scripts/verify-iso-boot.sh out/*.iso
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mba62-boot-evidence
+          path: boot-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish only after both actual boot paths pass
+    needs: [build, boot]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/iso-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mba62-iso
+          path: out
       - name: Publish to the iso-latest release
         uses: softprops/action-gh-release@v2
         with:

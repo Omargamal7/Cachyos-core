@@ -62,6 +62,23 @@ one; the safe entry is there in case the panel stays black.
 
 It boots straight to an Openbox desktop and starts the installer.
 
+### If you use an existing multiboot USB (Easy2Boot / agFM / GRUB2)
+
+You can keep the ISO as a file; do **not** overwrite or format the existing
+multiboot stick. A GRUB2 loopback-capable boot menu must load the ISO's
+`/boot/grub/loopback.cfg` with `iso_path` set to that file's path. The ISO's
+live initramfs reopens the file using the enclosing filesystem UUID, including
+NTFS, rather than expecting GRUB's loop device to remain visible to Linux.
+Try the ISO-file entry from agFM when available. E2B has several boot methods;
+this support is for standard GRUB2 loopback and does not change the E2B stick.
+The native raw-USB and GRUB2-on-NTFS paths are tested separately against the
+finished image in CI. Actual Apple firmware and the installed E2B version
+are not emulated. If a rescue prompt persists, photograph its exact message.
+
+Do not add `copytoram=auto` or `copytoram=y` to the live entries: archiso can
+remove `/run/archiso/bootmnt` after copying, but Calamares needs that source
+and the live-user setup checks it. The new default keeps the medium mounted.
+
 > **If the boot picker does not show the stick**, it is almost always the
 > write rather than the Mac: `dd` to `/dev/diskN` instead of `/dev/rdiskN`,
 > a partition instead of the whole disk (`/dev/sdb1` rather than `/dev/sdb`),
