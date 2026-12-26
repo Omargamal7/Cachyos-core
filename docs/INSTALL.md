@@ -77,7 +77,9 @@ are not emulated. If a rescue prompt persists, photograph its exact message.
 
 Do not add `copytoram=auto` or `copytoram=y` to the live entries: archiso can
 remove `/run/archiso/bootmnt` after copying, but Calamares needs that source
-and the live-user setup checks it. The new default keeps the medium mounted.
+and the live-user setup checks it. The new default keeps the medium mounted. The live image uses UTC and a
+noninteractive systemd-firstboot; the Calamares installer still asks for your
+installed timezone and other settings. A live timezone prompt is not expected.
 
 > **If the boot picker does not show the stick**, it is almost always the
 > write rather than the Mac: `dd` to `/dev/diskN` instead of `/dev/rdiskN`,

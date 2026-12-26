@@ -242,13 +242,21 @@ for path in hooks/archiso hooks/archiso_loop_mnt usr/bin/ntfs-3g usr/bin/mount.n
 done
 for cfg in grub loopback; do
     cfg_text=$(bsdtar -xOf "$iso_file" "boot/grub/$cfg.cfg")
-    if grep -q 'copytoram=n' <<<"$cfg_text" && ! grep -qE 'copytoram=(auto|y)' <<<"$cfg_text"; then
-        printf '   ok    %s keeps installer medium mounted\n' "$cfg"
+    if grep -q 'copytoram=n' <<<"$cfg_text" && ! grep -qE 'copytoram=(auto|y)' <<<"$cfg_text" &&
+       grep -q 'systemd.firstboot=no' <<<"$cfg_text"; then
+        printf '   ok    %s keeps installer medium mounted and firstboot noninteractive\n' "$cfg"
     else
         printf '   MISS  %s does not preserve installer media\n' "$cfg" >&2
         fail=$((fail+1))
     fi
 done
+
+if [[ $(readlink "$airootfs/etc/localtime") == /usr/share/zoneinfo/UTC && -r $airootfs/usr/share/zoneinfo/UTC ]]; then
+    echo "   ok    live session has UTC timezone before firstboot"
+else
+    echo "   MISS  live timezone configuration" >&2
+    fail=$((fail+1))
+fi
 
 check "kernel modules"            "/usr/lib/modules/*-cachyos-bore-mba62/kernel"
 # The prebuilt headers carry the actual config used to compile the kernel.

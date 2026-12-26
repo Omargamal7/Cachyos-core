@@ -17,17 +17,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A regular-file GPT image, similar to the E2B data partition. NTFS images
-# often use a separate FAT ESP for GRUB, so create one as a distinct disk.
-# No physical block device is opened anywhere.
+# One GPT USB image with FAT ESP and NTFS data, like a standard multiboot
+# stick. Keeping the ISO and loader on the same disk avoids firmware which
+# enumerates only the selected boot device. All writes target regular files.
 mib=$(( ($(stat -c %s "$iso") + 1048575) / 1048576 + 128 ))
 truncate -s "${mib}M" "$work/ntfs.part"
 mkfs.ntfs -F -Q -L E2B_TEST "$work/ntfs.part"
 ntfscp -f "$work/ntfs.part" "$iso" /cachyos-core.iso
-truncate -s "$((mib+4))M" "$work/data.img"
-sgdisk -n "1:2048:+${mib}M" -t 1:0700 "$work/data.img"
-dd if="$work/ntfs.part" of="$work/data.img" bs=1M seek=1 conv=sparse,notrunc status=none
-rm "$work/ntfs.part"
+ntfsls -f "$work/ntfs.part" | grep -Fxq cachyos-core.iso
 
 cat > "$work/outer-grub.cfg" <<'GRUB'
 set iso_path=/cachyos-core.iso
@@ -44,9 +41,11 @@ truncate -s 64M "$work/esp.part"
 mkfs.fat -F 32 "$work/esp.part"
 mmd -i "$work/esp.part" ::/EFI ::/EFI/BOOT
 mcopy -i "$work/esp.part" "$work/BOOTx64.EFI" ::/EFI/BOOT/BOOTX64.EFI
-truncate -s 68M "$work/esp.img"
-sgdisk -n 1:2048:+64M -t 1:ef00 "$work/esp.img"
-dd if="$work/esp.part" of="$work/esp.img" bs=1M seek=1 conv=sparse,notrunc status=none
+truncate -s "$((mib+68))M" "$work/multiboot.img"
+sgdisk -n 1:2048:+64M -t 1:ef00 -n "2:133120:+${mib}M" -t 2:0700 "$work/multiboot.img"
+dd if="$work/esp.part" of="$work/multiboot.img" bs=1M seek=1 conv=sparse,notrunc status=none
+dd if="$work/ntfs.part" of="$work/multiboot.img" bs=1M seek=65 conv=sparse,notrunc status=none
+rm "$work/esp.part" "$work/ntfs.part"
 
 # If KVM is absent or denied on the hosted runner, QEMU falls back to TCG.
 # Haswell is the target system's CPU class and is supported in both modes.
@@ -58,7 +57,7 @@ run_boot() {
     cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/$mode-vars.fd"
     : > "$log"
     echo "=== UEFI boot: $mode ==="
-    qemu-system-x86_64 -machine q35,accel=kvm:tcg -cpu Haswell \
+    qemu-system-x86_64 -machine q35,accel=kvm:tcg -cpu Haswell,hypervisor=off \
         -m 4096 -smp 2 -no-reboot -display none -monitor "unix:$work/$mode.sock,server=on,wait=off" -serial "file:$log" \
         -nic none -smbios type=1,product=MBA62-ISO-BOOT-SMOKE \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -91,15 +90,19 @@ PY
         tesseract "$logs/$mode.ppm" stdout 2>/dev/null || true
     fi
     cat "$log" "$stderr" >&2
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pid=
     return 1
 }
 
 # These are two genuinely different UEFI paths, not direct -kernel boots.
+# Collect separate evidence even when the other mode fails.
+result=0
 run_boot raw-usb \
     -drive "if=none,id=raw,format=raw,file=$iso,readonly=on" \
-    -device usb-storage,bus=xhci.0,drive=raw,removable=on,bootindex=1
+    -device usb-storage,bus=xhci.0,drive=raw,removable=on,bootindex=1 || result=1
 run_boot ntfs-iso-file \
-    -drive "if=none,id=esp,format=raw,file=$work/esp.img,readonly=on" \
-    -device usb-storage,bus=xhci.0,drive=esp,removable=on,bootindex=1 \
-    -drive "if=none,id=data,format=raw,file=$work/data.img,readonly=on" \
-    -device usb-storage,bus=xhci.0,drive=data,removable=on
+    -drive "if=none,id=stick,format=raw,file=$work/multiboot.img,readonly=on" \
+    -device usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=1 || result=1
+exit "$result"
