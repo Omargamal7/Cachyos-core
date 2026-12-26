@@ -1,12 +1,23 @@
-# Isolated build of the Codex PR for verification. Only upload the Actions artifact.
-name: Test MBA62 ISO
+# Build the live/install ISO and attach it to a GitHub release.
+#
+# Takes the kernel packages from the kernel-latest release rather than
+# rebuilding them, so this run is minutes rather than hours. Run the
+# "Kernel packages" workflow first if that release does not exist yet.
+name: ISO
 
 on:
+  workflow_dispatch:
+    inputs:
+      skip_aur:
+        description: 'Skip the AUR builds (Chrome, mbpfan, facetimehd)'
+        type: boolean
+        default: false
   push:
-    branches: ['codex/verify-mba62-iso']
+    tags:
+      - 'iso-*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -27,8 +38,6 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
 
       - name: Add the CachyOS repository
         run: |
@@ -84,6 +93,7 @@ jobs:
       - name: Build the ISO
         run: |
           args="--kernel-dir=$PWD/prebuilt-kernel"
+          if [ "${{ inputs.skip_aur }}" = "true" ]; then args="$args --skip-aur"; fi
           SUDO_USER=builder bash ./iso/build.sh $args
 
       - name: Checksum
@@ -101,3 +111,28 @@ jobs:
           name: mba62-iso
           path: out/*
           retention-days: 14
+
+      - name: Publish to the iso-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: iso-latest
+          name: Live/install ISO for MacBookAir6,2
+          body: |
+            Bootable live image with the GUI installer.
+
+            **Write it to a USB stick** (replace `sdX` with your stick, and
+            note this erases it):
+
+                sudo dd if=cachyos-core-mba62-*.iso of=/dev/sdX bs=4M status=progress oflag=sync
+
+            **Boot it**: plug the stick into the MacBook Air, power on holding
+            the Option key, and pick the orange EFI Boot entry.
+
+            The installer starts by itself. It installs exactly what you are
+            running from the stick, so no network is needed.
+
+            Verify the download against `SHA256SUMS`.
+          files: |
+            out/*.iso
+            out/SHA256SUMS
+          fail_on_unmatched_files: true

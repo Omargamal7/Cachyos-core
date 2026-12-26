@@ -1,0 +1,121 @@
+name: Verify and pair existing ISO 5
+on:
+  push:
+    branches: [codex/verify-mba62-iso]
+    paths:
+      - '.github/workflows/pair-run5.yml'
+      - 'scripts/mba62-run5.sh'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    name: Check run 5 without rebuilding it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mba62-iso
+          path: bundle
+          run-id: '51967853931'
+          github-token: ${{ github.token }}
+      - name: Verify the existing ISO and add the standalone helper next to it
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck -S warning scripts/mba62-run5.sh
+          cp scripts/mba62-run5.sh bundle/
+          cd bundle
+          iso=cachyos-core-mba62-2026.12.26-x86_64.iso
+          echo "2fd0a2579c11d591b332338c2bfc5fa2d286b8392ebe0890e42406db1b765419  $iso" | sha256sum -c -
+          echo "02f77499c619cbdff8b9a021720c09b598b863e1b19bab0619bfc29c386fd728  mba62-run5.sh" | sha256sum -c -
+          cat > START-HERE.txt <<'README'
+          Cachyos-core for MacBookAir6,2. Original ISO from GitHub Actions run 5.
+          The ISO is unchanged. Its original SHA256SUMS file is included.
+          Keep the script separate, for example beside the ISO on a data drive.
+          In a terminal in this folder, as your regular user, run
+
+            bash mba62-run5.sh --check
+
+          This prints the kernel, BORE configuration and Codex version offline.
+          After booting the installed system, connect to the internet and run
+
+            bash mba62-run5.sh
+
+          Sign in via the browser if needed. To use a phone for sign-in instead,
+          run bash mba62-run5.sh --device-auth if enabled on your account.
+          No credentials are included. Never supply a token to the script.
+          README
+          sha256sum mba62-run5.sh START-HERE.txt > HELPER.SHA256
+      - name: Tools for read-only inspection
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libarchive-tools squashfs-tools initramfs-tools-core zstd cpio ovmf qemu-system-x86 tesseract-ocr tesseract-ocr-eng acl
+      - name: Inspect the original initramfs and SquashFS contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso=$(realpath bundle/*.iso)
+          bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux-cachyos-bore-mba62.img > init.img
+          bsdtar -xOf "$iso" arch/x86_64/airootfs.sfs > root.sfs
+          lsinitramfs init.img > init.list
+          grep -E '/(overlay|squashfs|isofs|dm-snapshot|dm_snapshot)\.ko|hooks/archiso' init.list || true
+          unsquashfs -l root.sfs > root.list
+          grep -E '(^squashfs-root/airootfs\.img$|/bin/codex$|/wl\.ko|/build/\.config$|/overlay\.ko|/squashfs\.ko)' root.list || true
+          if grep -Fxq squashfs-root/airootfs.img root.list; then echo 'Unexpected nested disk image'; exit 1; fi
+          unsquashfs -cat root.sfs usr/lib/modules/6.18.42-1-cachyos-bore-mba62/build/.config > cfg
+          grep -E '^CONFIG_(SCHED_BORE|SQUASHFS|SQUASHFS_ZSTD|OVERLAY_FS|ISO9660_FS|BLK_DEV_LOOP|DM_SNAPSHOT|USB_STORAGE)=|^# CONFIG_DM_SNAPSHOT ' cfg
+          grep -Fxq CONFIG_SCHED_BORE=y cfg
+          for item in 'OVERLAY_FS:overlay' 'SQUASHFS:squashfs' 'ISO9660_FS:isofs' 'BLK_DEV_LOOP:loop'; do
+            if ! grep -Fxq "CONFIG_${item%:*}=y" cfg; then grep -E "/${item#*:}\.ko(\.|$)" init.list; fi
+          done
+      - name: Package original run 5 with its separate script
+        uses: actions/upload-artifact@v4
+        with:
+          name: MBA62-Run5-Plus-Helper
+          path: bundle/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Boot the read-only ISO as a UEFI USB in a 4 GiB guest with no network or install disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(-accel tcg -cpu max)
+          if [[ -e /dev/kvm ]]; then
+            sudo setfacl -m "u:$USER:rw" /dev/kvm
+            args=(-accel kvm -cpu host)
+          fi
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+          qemu-system-x86_64 -machine q35 "${args[@]}" -m 4096 -smp 2 -no-reboot -display none -nic none \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file=vars.fd \
+            -device qemu-xhci -drive if=none,id=stick,format=raw,file="$(realpath bundle/*.iso)",readonly=on \
+            -device usb-storage,drive=stick,removable=on,bootindex=1 -monitor unix:vm.sock,server=on,wait=off &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          mkdir frames
+          for t in 1 2 3 4 5 6 7; do
+            sleep 12
+            kill -0 "$pid" || break
+            python3 - "$t" <<'PY'
+          import socket,sys,time
+          with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+              s.connect("vm.sock")
+              s.sendall(f"screendump frames/boot{sys.argv[1]}.ppm\n".encode())
+              time.sleep(1)
+          PY
+            tesseract "frames/boot$t.ppm" stdout 2>/dev/null | tail -18 || true
+          done
+      - name: Retain the test VM boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Run5-UEFI-boot
+          path: frames/*.ppm
+          if-no-files-found: ignore
+          retention-days: 2
